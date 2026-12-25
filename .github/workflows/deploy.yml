@@ -1,0 +1,109 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Inject secrets & verify
+        env:
+          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+          REDIRECT_URL: ${{ secrets.REDIRECT_URL }}
+        run: |
+          set -e
+
+          echo "=== Cek secret ==="
+          if [ -z "$WEBHOOK_URL" ]; then
+            echo "❌ WEBHOOK_URL secret KOSONG"
+            echo "   Settings → Secrets and variables → Actions → tab 'Repository secrets'"
+            exit 1
+          fi
+          echo "✅ WEBHOOK_URL ada (length: ${#WEBHOOK_URL})"
+          echo "   Prefix: $(echo "$WEBHOOK_URL" | cut -c1-50)"
+
+          if echo "$WEBHOOK_URL" | grep -q '[[:space:]]'; then
+            echo "❌ WEBHOOK_URL mengandung spasi/newline — copy ulang dari Discord"
+            exit 1
+          fi
+
+          if ! echo "$WEBHOOK_URL" | grep -q "^https://discord.com/api/webhooks/"; then
+            echo "❌ WEBHOOK_URL tidak diawali https://discord.com/api/webhooks/"
+            echo "   Yang diterima: $(echo "$WEBHOOK_URL" | cut -c1-60)"
+            exit 1
+          fi
+
+          if [ -z "$REDIRECT_URL" ]; then
+            REDIRECT_URL="https://www.petfinder.com/"
+            echo "ℹ️  REDIRECT_URL default: $REDIRECT_URL"
+          fi
+
+          if [ ! -f "index.html" ]; then
+            echo "❌ index.html tidak ada di root"
+            exit 1
+          fi
+
+          echo "=== Sebelum inject ==="
+          grep -n "const WEBHOOK_URL" index.html || true
+
+          export WEBHOOK_URL REDIRECT_URL
+          python3 - <<'PYEOF'
+          import os
+          html = open("index.html", encoding="utf-8").read()
+          wh = os.environ["WEBHOOK_URL"]
+          rd = os.environ["REDIRECT_URL"]
+          if "__WEBHOOK_URL__" not in html:
+              print("❌ Placeholder __WEBHOOK_URL__ tidak ditemukan di index.html")
+              raise SystemExit(1)
+          html = html.replace("__WEBHOOK_URL__", wh)
+          html = html.replace("__REDIRECT_URL__", rd)
+          open("index.html", "w", encoding="utf-8").write(html)
+          print("✅ Inject selesai")
+          PYEOF
+
+          echo "=== Sesudah inject ==="
+          grep -n "const WEBHOOK_URL" index.html || true
+          grep -n "const REDIRECT_URL" index.html || true
+
+          if grep -q "__WEBHOOK_URL__" index.html; then
+            echo "❌ Masih ada __WEBHOOK_URL__ setelah inject"
+            exit 1
+          fi
+
+          if ! grep -q "https://discord.com/api/webhooks/" index.html; then
+            echo "❌ Tidak ada URL Discord di HTML setelah inject"
+            exit 1
+          fi
+
+          echo "✅ Verified: HTML berisi URL Discord"
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
