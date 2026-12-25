@@ -49,7 +49,7 @@ jobs:
           fi
 
           if [ -z "$REDIRECT_URL" ]; then
-            REDIRECT_URL="https://www.petfinder.com/"
+            REDIRECT_URL="https://yourkittyshop.com"
             echo "ℹ️  REDIRECT_URL default: $REDIRECT_URL"
           fi
 
